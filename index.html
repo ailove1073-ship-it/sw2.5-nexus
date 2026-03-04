@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SW2.5-Nexus | Mobile-First TRPG Assistant</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Outfit:wght@400;700&display=swap"
+        rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+        }
+
+        .font-outfit {
+            font-family: 'Outfit', sans-serif;
+        }
+
+        .glass {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .neon-glow {
+            box-shadow: 0 0 15px rgba(96, 165, 250, 0.4);
+        }
+
+        @keyframes shake {
+
+            0%,
+            100% {
+                transform: translate(0, 0);
+            }
+
+            25% {
+                transform: translate(-2px, 2px);
+            }
+
+            50% {
+                transform: translate(2px, -2px);
+            }
+
+            75% {
+                transform: translate(-2px, -2px);
+            }
+        }
+
+        .vfx-shake {
+            animation: shake 0.2s cubic-bezier(.36, .07, .19, .97) both;
+        }
+
+        @keyframes slideIn {
+            from {
+                transform: translateX(-100%);
+            }
+
+            to {
+                transform: translateX(0);
+            }
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+            }
+
+            to {
+                opacity: 1;
+            }
+        }
+
+        .animate-slide-in {
+            animation: slideIn 0.3s ease-out forwards;
+        }
+
+        .animate-fade-in {
+            animation: fadeIn 0.3s ease-out forwards;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useCallback, useMemo } = React;
+
+        // --- SW2.5 LOGIC ENGINE ---
+        const RATING_TABLE = {
+            0: [0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3],
+            5: [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5],
+            10: [0, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6],
+            15: [0, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7],
+            20: [0, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8],
+            25: [0, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9],
+            30: [0, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10],
+            35: [0, 5, 7, 7, 8, 8, 9, 9, 10, 10, 11],
+            40: [0, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12],
+            45: [0, 7, 9, 9, 10, 10, 11, 11, 12, 12, 13],
+            50: [0, 7, 10, 10, 11, 11, 12, 12, 13, 13, 14],
+            60: [0, 8, 11, 11, 12, 12, 13, 13, 15, 15, 17],
+            70: [0, 9, 12, 12, 14, 14, 16, 16, 18, 18, 20],
+            80: [0, 10, 13, 13, 15, 15, 17, 17, 20, 20, 23],
+            90: [0, 11, 14, 14, 17, 17, 20, 20, 23, 23, 26],
+            100: [0, 12, 15, 15, 18, 18, 21, 21, 24, 24, 30],
+        };
+
+        const roll2d6 = () => {
+            const d1 = Math.floor(Math.random() * 6) + 1;
+            const d2 = Math.floor(Math.random() * 6) + 1;
+            return { d1, d2, total: d1 + d2 };
+        };
+
+        const calculateDamage = (rating, criticalValue, bonus = 0) => {
+            let totalBaseDamage = 0;
+            let rolls = [];
+            let currentCritical = true;
+            let loopCount = 0;
+
+            const availableRatings = Object.keys(RATING_TABLE).map(Number).sort((a, b) => a - b);
+            const targetRating = availableRatings.reduce((prev, curr) =>
+                Math.abs(curr - rating) < Math.abs(prev - rating) ? curr : prev
+            );
+            const tableRow = RATING_TABLE[targetRating];
+
+            while (currentCritical && loopCount < 10) {
+                loopCount++;
+                const roll = roll2d6();
+                rolls.push(roll);
+
+                if (roll.total <= 2) {
+                    totalBaseDamage += 0;
+                    currentCritical = false;
+                } else {
+                    const baseDamage = tableRow[roll.total - 2];
+                    totalBaseDamage += baseDamage;
+                    if (roll.total >= criticalValue) currentCritical = true;
+                    else currentCritical = false;
+                }
+            }
+
+            return { totalDamage: totalBaseDamage + bonus, rolls, final: totalBaseDamage + bonus, isCritical: rolls.length > 1 };
+        };
+
+        // --- PRESET DATA ---
+        const INITIAL_PRESETS = [
+            { id: 'w1', name: '銀の剣 (2H)', type: 'weapon', rating: 20, cValue: 10, bonus: 5 },
+            { id: 's1', name: 'ファイアボール', type: 'spell', rating: 10, cValue: 10, bonus: 8, mpCost: 6 },
+            { id: 's2', name: 'キュア・ウーンズ', type: 'spell', rating: 10, cValue: 13, bonus: 4, mpCost: 3 },
+        ];
+
+        // --- COMPONENTS ---
+        const Dashboard = ({ state, dispatch, triggerVfx }) => {
+            const { hp, mp, log, presets } = state;
+            const [selectedRating, setSelectedRating] = useState(20);
+            const [selectedCValue, setSelectedCValue] = useState(10);
+
+            const addLog = (entry) => dispatch({ type: 'ADD_LOG', entry: { ...entry, timestamp: Date.now() } });
+
+            const handleSimpleRoll = () => {
+                const res = roll2d6();
+                const isCritical = res.total === 12;
+                const isFumble = res.total === 2;
+                addLog({ type: 'check', val: res.total, isCritical, isFumble });
+                if (isCritical) triggerVfx('critical');
+            };
+
+            const triggerScreenShake = () => {
+                document.body.classList.add('vfx-shake');
+                setTimeout(() => document.body.classList.remove('vfx-shake'), 200);
+            };
+
+            const executePreset = (preset) => {
+                if (preset.mpCost && mp < preset.mpCost) {
+                    triggerVfx('warning'); // Visual feedback for low MP
+                    return;
+                }
+
+                const checkRoll = roll2d6();
+                const damageResult = calculateDamage(preset.rating, preset.cValue, preset.bonus);
+
+                if (preset.mpCost) dispatch({ type: 'UPDATE_MP', val: mp - preset.mpCost });
+
+                addLog({
+                    type: 'preset',
+                    name: preset.name,
+                    check: checkRoll.total,
+                    val: damageResult.totalDamage,
+                    rating: preset.rating,
+                    cValue: preset.cValue,
+                    isCritical: damageResult.isCritical,
+                    rolls: damageResult.rolls,
+                });
+
+                if (damageResult.isCritical) triggerVfx('critical');
+            };
+
+            return (
+                <div className="p-4 space-y-6">
+                    {/* Status Bars */}
+                    <div className="grid grid-cols-2 gap-4">
+                        <div className="glass p-4 rounded-2xl active:scale-95 transition-transform" onClick={() => dispatch({ type: 'UPDATE_HP', val: Math.max(0, hp - 1) })}>
+                            <div className="flex justify-between items-center mb-1">
+                                <span className="text-[10px] font-bold text-red-400">HP</span>
+                                <span className="font-outfit text-xl font-bold">{hp}</span>
+                            </div>
+                            <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden text-red-500">
+                                <div className={`h-full bg-gradient-to-r from-red-500 to-pink-500 transition-all duration-300 ${hp === 0 ? 'animate-pulse' : ''}`} style={{ width: `${(hp / 50) * 100}%` }}></div>
+                            </div>
+                        </div>
+                        <div className="glass p-4 rounded-2xl active:scale-95 transition-transform" onClick={() => dispatch({ type: 'UPDATE_MP', val: Math.max(0, mp - 1) })}>
+                            <div className="flex justify-between items-center mb-1">
+                                <span className={`text-[10px] font-bold ${mp < 5 ? 'text-yellow-500 animate-pulse' : 'text-blue-400'}`}>MP</span>
+                                <span className="font-outfit text-xl font-bold">{mp}</span>
+                            </div>
+                            <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                                <div className="h-full bg-gradient-to-r from-blue-500 to-cyan-500 transition-all duration-300" style={{ width: `${(mp / 30) * 100}%` }}></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Presets List */}
+                    <div className="space-y-3">
+                        <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-1">Combat Presets</h3>
+                        <div className="grid gap-2 overflow-x-hidden">
+                            {presets.map(p => {
+                                const [touchStart, setTouchStart] = useState(0);
+                                const [offset, setOffset] = useState(0);
+
+                                const handleTouchStart = (e) => setTouchStart(e.targetTouches[0].clientX);
+                                const handleTouchMove = (e) => {
+                                    const diff = e.targetTouches[0].clientX - touchStart;
+                                    setOffset(Math.max(-100, Math.min(100, diff)));
+                                };
+                                const handleTouchEnd = () => {
+                                    if (offset > 50) executePreset(p);
+                                    if (offset < -50) alert(`Editing ${p.name}...`);
+                                    setOffset(0);
+                                };
+
+                                return (
+                                    <div key={p.id} className="relative group overflow-hidden glass rounded-xl">
+                                        <div className="absolute inset-0 flex justify-between items-center px-4 bg-slate-800/50">
+                                            <div className="flex items-center gap-2 text-blue-400 font-bold text-[10px]"><i data-lucide="play" className="w-3 h-3"></i> EXECUTE</div>
+                                            <div className="flex items-center gap-2 text-slate-400 font-bold text-[10px]">EDIT <i data-lucide="edit-3" className="w-3 h-3"></i></div>
+                                        </div>
+                                        <div
+                                            onTouchStart={handleTouchStart}
+                                            onTouchMove={handleTouchMove}
+                                            onTouchEnd={handleTouchEnd}
+                                            style={{ transform: `translateX(${offset}px)` }}
+                                            className="relative z-10 bg-slate-900 border-none w-full p-3 flex justify-between items-center transition-transform duration-200 cursor-pointer"
+                                            onClick={() => executePreset(p)}
+                                        >
+                                            <div className="flex items-center gap-3">
+                                                <div className={`p-2 rounded-lg ${p.type === 'weapon' ? 'bg-orange-500/20 text-orange-400' : 'bg-blue-500/20 text-blue-400'}`}>
+                                                    <i data-lucide={p.type === 'weapon' ? 'sword' : 'zap'} className="w-4 h-4"></i>
+                                                </div>
+                                                <div className="text-left">
+                                                    <div className="text-sm font-bold">{p.name}</div>
+                                                    <div className={`text-[10px] ${p.mpCost && mp < p.mpCost ? 'text-red-500' : 'text-slate-500'}`}>
+                                                        k{p.rating}@{p.cValue}+{p.bonus} {p.mpCost ? `[MP:${p.mpCost}]` : ''}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-col items-center opacity-30">
+                                                <i data-lucide="chevrons-left-right" className="w-4 h-4"></i>
+                                                <span className="text-[8px]">SWIPE</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* Manual Roller */}
+                    <div className="glass p-4 rounded-2xl space-y-4">
+                        <div className="flex gap-4">
+                            <div className="flex-1">
+                                <select value={selectedRating} onChange={(e) => setSelectedRating(Number(e.target.value))} className="w-full bg-slate-800 rounded-lg p-2 text-xs font-bold border-none outline-none">
+                                    {[0, 5, 10, 15, 20, 25, 30, 35, 40, 50, 60, 70, 80, 100].map(r => <option key={r} value={r}>k{r}</option>)}
+                                </select>
+                            </div>
+                            <div className="w-20">
+                                <select value={selectedCValue} onChange={(e) => setSelectedCValue(Number(e.target.value))} className="w-full bg-slate-800 rounded-lg p-2 text-xs font-bold border-none text-yellow-400 outline-none">
+                                    {[8, 9, 10, 11, 12, 13].map(c => <option key={c} value={c}>@{c}</option>)}
+                                </select>
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <button onClick={handleSimpleRoll} className="glass py-3 rounded-xl text-xs font-bold hover:bg-white/5 active:scale-95 transition-all">2d6 Check</button>
+                            <button onClick={() => {
+                                const res = calculateDamage(selectedRating, selectedCValue);
+                                addLog({ type: 'damage', val: res.totalDamage, rating: selectedRating, cValue: selectedCValue, rolls: res.rolls, isCritical: res.isCritical });
+                                if (res.isCritical) triggerVfx('critical');
+                            }} className="bg-blue-600 py-3 rounded-xl text-xs font-bold hover:bg-blue-500 active:scale-95 transition-all shadow-lg shadow-blue-900/20 text-white">Power Roll</button>
+                        </div>
+                    </div>
+
+                    {/* Log */}
+                    <div className="space-y-2">
+                        {log.slice(0, 5).map((item, i) => (
+                            <div key={item.timestamp} className="glass p-3 rounded-xl flex justify-between items-center group animate-in fade-in slide-in-from-bottom-2">
+                                <div className="flex flex-col">
+                                    <span className="text-[10px] text-slate-500 font-bold uppercase">
+                                        {item.type === 'check' ? '2d6 Check' : item.type === 'preset' ? item.name : `k${item.rating}@${item.cValue}`}
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        <span className={`font-outfit text-xl font-bold ${item.isCritical ? 'text-yellow-400' : item.isFumble ? 'text-red-400' : 'text-white'}`}>{item.val}</span>
+                                        {item.check && <span className="text-[10px] text-slate-500 bg-slate-800 px-1.5 rounded">Hit: {item.check}</span>}
+                                    </div>
+                                </div>
+                                <div className="text-[9px] text-slate-600 self-end">
+                                    {item.rolls ? item.rolls.map(r => r.total).join(' → ') : ''}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        const Canvas = ({ state, dispatch }) => {
+            const { tokens, backgroundUrl } = state.canvas;
+            const [draggingId, setDraggingId] = useState(null);
+            const containerRef = React.useRef(null);
+
+            const handlePointerDown = (id) => setDraggingId(id);
+            const handlePointerMove = (e) => {
+                if (!draggingId || !containerRef.current) return;
+                const rect = containerRef.current.getBoundingClientRect();
+                const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+                const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+
+                // Simplified Snap Logic
+                let area = 'mid';
+                if (x < 33) area = 'rear';
+                else if (x > 66) area = 'front';
+
+                dispatch({ type: 'MOVE_TOKEN', id: draggingId, x, y, area });
+            };
+            const handlePointerUp = () => setDraggingId(null);
+
+            return (
+                <div
+                    ref={containerRef}
+                    className="h-full relative overflow-hidden bg-slate-900 touch-none active:cursor-grabbing"
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerLeave={handlePointerUp}
+                    style={{
+                        backgroundImage: backgroundUrl ? `url(${backgroundUrl})` : 'none',
+                        backgroundSize: 'cover',
+                        backgroundPosition: 'center'
+                    }}
+                >
+                    {/* Zones Overlay */}
+                    <div className="absolute inset-0 flex pointer-events-none opacity-20">
+                        <div className="flex-1 border-r border-slate-500 flex items-center justify-center"><span className="rotate-90 text-[10px] tracking-widest text-white font-bold">REAR</span></div>
+                        <div className="flex-1 border-r border-slate-500 flex items-center justify-center"><span className="rotate-90 text-[10px] tracking-widest text-white font-bold">MID</span></div>
+                        <div className="flex-1 flex items-center justify-center bg-red-500/10"><span className="rotate-90 text-[10px] tracking-widest text-red-500 font-bold">FRONT</span></div>
+                    </div>
+
+                    {/* Tokens */}
+                    {tokens.map(token => (
+                        <div
+                            key={token.id}
+                            onPointerDown={() => handlePointerDown(token.id)}
+                            onDoubleClick={() => alert(`${token.name} Stats Open`)}
+                            className={`absolute -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full border-2 p-1 glass cursor-grab active:cursor-grabbing transition-shadow duration-300 ${token.area === 'front' ? 'border-red-500 shadow-[0_0_15px_rgba(239,68,68,0.5)]' : 'border-blue-400'
+                                }`}
+                            style={{
+                                left: `${token.x}%`,
+                                top: `${token.y}%`,
+                                zIndex: draggingId === token.id ? 50 : 10
+                            }}
+                        >
+                            <img src={token.avatar} alt={token.name} className="w-full h-full rounded-full object-cover" />
+                            <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 bg-slate-900/90 text-[8px] font-bold px-1.5 py-0.5 rounded-full border border-white/10 whitespace-nowrap">
+                                {token.name}
+                            </div>
+                        </div>
+                    ))}
+
+                    {/* UI Controls */}
+                    <div className="absolute bottom-4 left-4 right-4 flex justify-between items-end">
+                        <div className="glass px-3 py-1.5 rounded-full text-[9px] font-bold text-slate-400 uppercase tracking-tighter">
+                            Drag & Drop enabled
+                        </div>
+                        <button
+                            onClick={() => {
+                                const url = prompt('Background Image URL:');
+                                if (url) dispatch({ type: 'SET_BG', url });
+                            }}
+                            className="bg-slate-800/80 p-2 rounded-xl border border-white/10 backdrop-blur-md"
+                        >
+                            <i data-lucide="image" className="w-4 h-4 text-white"></i>
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        const Header = ({ showMenu, setShowMenu, supabaseConnected }) => (
+            <header className="p-4 border-b border-slate-800 flex justify-between items-center glass sticky top-0 z-20">
+                <div className="flex items-center gap-3">
+                    <button onClick={() => setShowMenu(true)} className="p-1 hover:bg-white/5 rounded-lg active:scale-90 transition-all">
+                        <i data-lucide="menu" className="w-6 h-6 text-slate-400"></i>
+                    </button>
+                    <h1 className="text-xl font-bold font-outfit text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500">SW2.5-Nexus</h1>
+                </div>
+                <div className="flex gap-2">
+                    <div className={`w-2 h-2 rounded-full self-center ${supabaseConnected ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]' : 'bg-slate-700'}`}></div>
+                    <button className="p-2 bg-slate-800 rounded-full text-slate-400 active:scale-95"><i data-lucide="users" className="w-4 h-4"></i></button>
+                </div>
+            </header>
+        );
+
+        const Navigation = ({ activeTab, setActiveTab }) => (
+            <nav className="absolute bottom-0 w-full glass border-t border-slate-800 px-6 py-4 flex justify-between items-center rounded-t-3xl z-30">
+                {[
+                    { id: 'dashboard', icon: 'zap', label: 'Action' },
+                    { id: 'canvas', icon: 'map', label: 'Tactics' },
+                    { id: 'chat', icon: 'message-square', label: 'Chat' },
+                    { id: 'log', icon: 'scroll', label: 'History' }
+                ].map(tab => (
+                    <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={`flex flex-col items-center gap-1 transition-all ${activeTab === tab.id ? 'text-blue-400 -translate-y-1' : 'text-slate-500'}`}>
+                        <i data-lucide={tab.icon} className="w-6 h-6"></i>
+                        <span className="text-[10px] font-bold uppercase tracking-tight">{tab.label}</span>
+                    </button>
+                ))}
+            </nav>
+        );
+
+        const App = () => {
+            const [activeTab, setActiveTab] = useState('dashboard');
+            const [showMenu, setShowMenu] = useState(false);
+            const [vfx, setVfx] = useState([]);
+            const [state, setState] = useState({
+                hp: 30,
+                mp: 20,
+                presets: INITIAL_PRESETS,
+                log: [],
+                supabase: { url: '', key: '', connected: false },
+                canvas: {
+                    backgroundUrl: 'https://images.unsplash.com/photo-1533134486753-c817697e28af?q=80&w=2070&auto=format&fit=crop',
+                    tokens: [
+                        { id: 't1', name: 'Felix', x: 80, y: 50, area: 'front', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Felix' },
+                        { id: 't2', name: 'Zodd', x: 20, y: 30, area: 'rear', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Zodd' }
+                    ]
+                }
+            });
+
+            const dispatch = (action) => {
+                setState(prev => {
+                    let next = prev;
+                    switch (action.type) {
+                        case 'UPDATE_HP': next = { ...prev, hp: action.val }; break;
+                        case 'UPDATE_MP': next = { ...prev, mp: action.val }; break;
+                        case 'ADD_LOG': next = { ...prev, log: [action.entry, ...prev.log] }; break;
+                        case 'MOVE_TOKEN':
+                            next = {
+                                ...prev,
+                                canvas: {
+                                    ...prev.canvas,
+                                    tokens: prev.canvas.tokens.map(t => t.id === action.id ? { ...t, x: action.x, y: action.y, area: action.area } : t)
+                                }
+                            }; break;
+                        case 'SET_BG': next = { ...prev, canvas: { ...prev.canvas, backgroundUrl: action.url } }; break;
+                        case 'SET_SUPABASE': next = { ...prev, supabase: { ...prev.supabase, ...action.config } }; break;
+                        case 'CLEAR_LOG': next = { ...prev, log: [] }; break;
+                        default: return prev;
+                    }
+                    return next;
+                });
+            };
+
+            const triggerVfx = (type, x = 50, y = 50) => {
+                const id = Date.now();
+                setVfx(prev => [...prev, { id, type, x, y }]);
+                setTimeout(() => setVfx(prev => prev.filter(v => v.id !== id)), 1000);
+                if (window.navigator?.vibrate) window.navigator.vibrate(type === 'critical' ? [50, 30, 50] : 40);
+            };
+
+            useEffect(() => {
+                lucide.createIcons();
+            }, [activeTab, state.canvas.tokens, showMenu, state.log]);
+
+            return (
+                <div className="flex flex-col h-screen max-w-[390px] mx-auto bg-slate-950 shadow-2xl overflow-hidden relative border-x border-slate-800">
+                    <div className="absolute inset-0 pointer-events-none z-[100]">
+                        {vfx.map(v => (
+                            <div key={v.id} className={`absolute animate-ping rounded-full border-4 ${v.type === 'critical' ? 'border-yellow-400 bg-yellow-400/20' : v.type === 'warning' ? 'border-orange-500 bg-orange-500/20' : 'border-red-500 bg-red-500/20'}`}
+                                style={{ left: `${v.x}%`, top: `${v.y}%`, width: '120px', height: '120px', transform: 'translate(-50%, -50%)' }} />
+                        ))}
+                    </div>
+
+                    {showMenu && (
+                        <div className="absolute inset-0 z-[60] flex">
+                            <div className="w-72 glass bg-slate-900/95 h-full p-6 animate-slide-in flex flex-col">
+                                <div className="flex justify-between items-center mb-8">
+                                    <h2 className="font-outfit font-bold text-xl text-blue-400">Settings</h2>
+                                    <button onClick={() => setShowMenu(false)} className="text-slate-500"><i data-lucide="x" className="w-6 h-6"></i></button>
+                                </div>
+                                <div className="flex-1 space-y-6">
+                                    <div>
+                                        <label className="text-[10px] font-bold text-slate-500 uppercase block mb-2">Supabase Sync</label>
+                                        <input placeholder="Project URL" value={state.supabase.url} onChange={(e) => dispatch({ type: 'SET_SUPABASE', config: { url: e.target.value } })} className="w-full bg-slate-800 p-2 rounded text-xs mb-2 border-none outline-none text-white" />
+                                        <input type="password" placeholder="Anon Key" value={state.supabase.key} onChange={(e) => dispatch({ type: 'SET_SUPABASE', config: { key: e.target.value } })} className="w-full bg-slate-800 p-2 rounded text-xs border-none outline-none text-white" />
+                                    </div>
+                                    <button className="w-full bg-blue-600 py-2 rounded font-bold text-xs hover:bg-blue-500 transition-all text-white" onClick={() => alert('Supabase Client Init...')}>Connect Session</button>
+                                </div>
+                                <div className="text-[9px] text-slate-600">SW2.5-Nexus v1.0.0-Beta</div>
+                            </div>
+                            <div className="flex-1 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={() => setShowMenu(false)}></div>
+                        </div>
+                    )}
+
+                    <Header showMenu={showMenu} setShowMenu={setShowMenu} supabaseConnected={state.supabase.connected} />
+
+                    <main className="flex-1 overflow-y-auto pb-24 h-full relative">
+                        {activeTab === 'dashboard' && <Dashboard state={state} dispatch={dispatch} triggerVfx={triggerVfx} />}
+                        {activeTab === 'canvas' && <Canvas state={state} dispatch={dispatch} />}
+                        {activeTab === 'chat' && <Chat state={state} dispatch={dispatch} />}
+                        {activeTab === 'log' && (
+                            <div className="p-6 space-y-3">
+                                <h2 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4">Adventure Log</h2>
+                                {state.log.map((item, i) => (
+                                    <div key={item.timestamp} className="p-3 glass rounded-xl text-[11px] border-l-2 border-blue-500 animate-fade-in">
+                                        <span className="text-slate-500 mr-2">[{new Date(item.timestamp).toLocaleTimeString()}]</span>
+                                        <span className="text-white font-bold">{item.name || 'Action'}</span>: {item.val} damage
+                                        {item.check && <span className="text-blue-400 ml-1">(Hit: {item.check})</span>}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </main>
+
+                    <Navigation activeTab={activeTab} setActiveTab={setActiveTab} />
+                </div>
+            );
+        };
+
+        const Chat = ({ state, dispatch }) => {
+            const [msg, setMsg] = useState('');
+            const chatLog = [
+                { id: 1, sender: 'Felix', text: '準備はいいか？', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Felix' },
+                { id: 2, sender: 'System', text: '戦闘開始！', type: 'system' }
+            ];
+
+            return (
+                <div className="flex flex-col h-full bg-slate-950/50">
+                    <div className="flex-1 p-4 space-y-4 overflow-y-auto">
+                        {chatLog.map(m => (
+                            <div key={m.id} className={`flex gap-3 ${m.type === 'system' ? 'justify-center' : ''}`}>
+                                {m.avatar && (
+                                    <div className="w-10 h-10 rounded-full border border-blue-500/30 overflow-hidden animate-fade-in">
+                                        <img src={m.avatar} className="w-full h-full object-cover" />
+                                    </div>
+                                )}
+                                <div className={`max-w-[70%] p-3 rounded-2xl text-xs ${m.type === 'system' ? 'bg-slate-800/50 text-slate-400 italic' : 'glass text-white animate-fade-in'}`}>
+                                    {m.sender && <div className="font-bold text-blue-400 mb-1">{m.sender}</div>}
+                                    {m.text}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="p-4 glass border-t border-slate-800 flex gap-2">
+                        <input
+                            value={msg}
+                            onChange={(e) => setMsg(e.target.value)}
+                            placeholder="Message..."
+                            className="flex-1 bg-slate-800 rounded-full px-4 py-2 text-xs outline-none border-none text-white"
+                        />
+                        <button className="p-2 bg-blue-600 rounded-full text-white active:scale-90 transition-all font-bold">
+                            <i data-lucide="send" className="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        const rootString = document.getElementById('root');
+        const root = ReactDOM.createRoot(rootString);
+        root.render(<App />);
+    </script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</body>
+
+</html>
